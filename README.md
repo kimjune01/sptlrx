@@ -15,7 +15,7 @@
 - Works well with long lines & Unicode characters.
 - Easy to customize.
 - Allows piping to stdout.
-- Single binary & cross-plaftorm.
+- Single binary & cross-platform.
 
 ## Installation
 
