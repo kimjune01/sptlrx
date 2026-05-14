@@ -1,0 +1,46 @@
+# Rendered by /immunize on 2026-05-14 from kimjune01/immune/examples/minimal-workflow.yml
+#
+# Detection signals → knobs:
+#   solo maintainer (raitonoberu 91%) + no AGENTS.md gate signal       → mode: advisory
+#   no AGENTS.md / CONTRIBUTING.md prohibition                         → install allowed
+#   language Go                                                        → replay-friendly (T3 not yet shipped)
+#   no agent secret on this fork yet                                   → set ANTHROPIC_API_KEY before attend can run
+#
+# Permissions are minimal: contents: read (clone only), pull-requests: write
+# and issues: write (for labeling). No contents:write, no actions:write,
+# no escalated scopes. The action token cannot push code or modify the repo
+# beyond labels and PR comments.
+
+name: immune
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  pull_request_target:
+    types: [labeled]
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+
+jobs:
+  filter:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: kimjune01/immune/filter@v0.1
+        with:
+          mode: advisory  # `gate` would auto-close on T0/T1 reject
+
+  attend:
+    if: >
+      github.event_name == 'pull_request_target' &&
+      github.event.action == 'labeled' &&
+      github.event.label.name == 'immune:t1-pass'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: kimjune01/immune/attend@v0.1
+        with:
+          agent: claude
+          hg-fanout: '3'
+          anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
