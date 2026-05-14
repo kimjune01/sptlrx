@@ -44,12 +44,13 @@ func Listen(
 		case newState := <-stateCh:
 			lastUpdate = time.Now()
 
+			var lyricsErr error
 			if newState.ID != state.ID {
 				changed = true
 				if newState.ID != "" {
 					newLines, err := provider.Lyrics(newState.Artist, newState.Track)
 					if err != nil {
-						state.Err = err
+						lyricsErr = err
 					}
 					lines = newLines
 				} else {
@@ -61,6 +62,9 @@ func Listen(
 				changed = true
 			}
 			state = newState
+			if lyricsErr != nil {
+				state.Err = lyricsErr
+			}
 		case <-ticker.C:
 			if !state.Playing || !lyrics.Timesynced(lines) {
 				break
