@@ -1,0 +1,127 @@
+codegen-strong attestation — pool: propagate provider.Lyrics error to Update.Err
+================================================================================
+
+BUG
+---
+In pool/pool.go, when a new track arrives and provider.Lyrics(artist, track)
+returns an error, the error is assigned to the local `state.Err` BEFORE the
+very next line replaces `state` wholesale via `state = newState`. The provider
+error is therefore silently discarded, never reaches the Update channel, and
+never reaches the UI — even with `verbose` (IgnoreErrors=false) where the user
+explicitly opted in to see errors.
+
+Original code path (pool/pool.go ~L43-63):
+
+    case newState := <-stateCh:
+        ...
+        if newState.ID != state.ID {
+            ...
+            newLines, err := provider.Lyrics(newState.Artist, newState.Track)
+            if err != nil {
+                state.Err = err          // (1) set on OLD state
+            }
+            lines = newLines
+            ...
+        }
+        ...
+        state = newState                 // (2) blow OLD state away
+
+Then later:
+
+    ch <- Update{ ..., Err: state.Err }  // state.Err is from newState (nil), not (1)
+
+REPRO
+-----
+A new test pool/listen_err_test.go drives Listen with a fakePlayer that emits
+one playing track and an errProvider that returns errors.New("lrclib
+unavailable") from Lyrics(). The test asserts the first Update on the channel
+carries that error in Update.Err.
+
+Commands:
+    cd /tmp/sptlrx-strong
+    go test ./pool/ -run TestListenPropagatesProviderError -v
+
+EXPECTED: Update.Err wraps "lrclib unavailable".
+ACTUAL (before fix): Update.Err is nil — error silently dropped.
+
+VERBATIM TEST OUTPUT — BEFORE FIX
+---------------------------------
+=== RUN   TestListenPropagatesProviderError
+    listen_err_test.go:59: Update.Err is nil; provider error "lrclib unavailable" was dropped
+--- FAIL: TestListenPropagatesProviderError (0.00s)
+FAIL
+FAIL	github.com/raitonoberu/sptlrx/pool	0.592s
+FAIL
+
+FIX
+---
+Capture the provider error in a local `lyricsErr`, perform the wholesale
+`state = newState` assignment, then re-attach the error onto the freshly
+assigned state. The structural ordering bug goes away and the existing
+`state.Err = err` semantics are preserved for the rest of the loop.
+
+Diff (pool/pool.go):
+
+-                if newState.ID != "" {
+-                    newLines, err := provider.Lyrics(newState.Artist, newState.Track)
+-                    if err != nil {
+-                        state.Err = err
+-                    }
+-                    lines = newLines
+-                } else {
+-                    lines = nil
+-                }
+-                index = 0
+-            }
+-            if newState.Playing != state.Playing {
+-                changed = true
+-            }
+-            state = newState
++            var lyricsErr error
++            if newState.ID != state.ID {
++                ...
++                if newState.ID != "" {
++                    newLines, err := provider.Lyrics(newState.Artist, newState.Track)
++                    if err != nil {
++                        lyricsErr = err
++                    }
++                    lines = newLines
++                } else {
++                    lines = nil
++                }
++                index = 0
++            }
++            if newState.Playing != state.Playing {
++                changed = true
++            }
++            state = newState
++            if lyricsErr != nil {
++                state.Err = lyricsErr
++            }
+
+VERBATIM TEST OUTPUT — AFTER FIX
+--------------------------------
+=== RUN   TestListenPropagatesProviderError
+--- PASS: TestListenPropagatesProviderError (0.00s)
+PASS
+ok  	github.com/raitonoberu/sptlrx/pool	0.603s
+
+FULL SUITE — AFTER FIX
+----------------------
+$ go test ./...
+ok  	github.com/raitonoberu/sptlrx/lyrics	(cached)
+ok  	github.com/raitonoberu/sptlrx/pool	3.515s
+
+(Other packages have no tests; full build is clean: `go build ./...` exit 0.)
+
+SCOPE
+-----
+Two files touched:
+  - pool/pool.go         — fix (5 lines added, 1 changed)
+  - pool/listen_err_test.go — new regression test
+Plus this attestation.
+
+ENVIRONMENT
+-----------
+go version go1.26.2 darwin/arm64
+fork: kimjune01/sptlrx, branch immune/codegen-strong, base master @ aa0fd38
