@@ -82,6 +82,10 @@ func (c *Client) search(query string) ([]lyrics.Line, error) {
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, nil
+	}
+
 	var response []lrclibTrack
 	err = json.NewDecoder(resp.Body).Decode(&response)
 	if err != nil {
